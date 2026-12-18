@@ -2,20 +2,29 @@
 
 # GIT Helpers
 function git_notrack {
-     git branch -vv | awk '{print $1, $4}' | grep 'gone]' | awk '{print $1}'
+	git for-each-ref --format='%(if:equals=[gone])%(upstream:track)%(then)%(refname:short)%(end)' refs/heads | grep .
 }
 
 function git_clean {
 	git fetch origin
 	git remote prune origin
-	DEAD_BRANCHES="$(git_notrack)"
-	if test -z "$DEAD_BRANCHES"
-	then
+	local current="$(git rev-parse --show-toplevel)"
+	# Remove linked worktrees whose branch is gone from origin or was never pushed.
+	# Never-pushed branches themselves are kept; dirty worktrees are refused by git.
+	git for-each-ref --format='%(refname:short)|%(worktreepath)|%(upstream)|%(upstream:track)' refs/heads |
+	while IFS='|' read -r branch wt upstream track; do
+		if [ -n "$wt" ] && [ "$wt" != "$current" ] && { [ -z "$upstream" ] || [ "$track" = "[gone]" ]; }; then
+			echo "Removing worktree $wt ($branch)"
+			git worktree remove "$wt"
+		fi
+	done
+	git worktree prune
+	if ! git_notrack >/dev/null; then
 		echo "No branches found to clean"
-    else
-    	echo "Deleting dead branches: $DEAD_BRANCHES"
-    	git branch -D $DEAD_BRANCHES
-    fi
+	else
+		echo "Deleting dead branches: $(git_notrack | tr '\n' ' ')"
+		git_notrack | xargs git branch -D
+	fi
 }
 
 export GITAWAREPROMPT=${SCRIPT_DIR}/git-aware-prompt
